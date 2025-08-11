@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>لعبة شطرنج — أحمد عبد الوهاب</title>
+<style>
+  :root{ --sq:48px; }
+  body{
+    margin:0;
+    min-height:100vh;
+    background:#121212;
+    color:#fff;
+    font-family:Arial, Tahoma, sans-serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:12px;
+    padding:12px;
+    box-sizing:border-box;
+  }
+
+  h1{font-size:18px;margin:0 0 4px 0}
+  .wrap{width:100%;max-width:540px;display:flex;flex-direction:column;align-items:center;gap:10px}
+
+  /* اللوحة: الأعمدة/الصفوف تعتمد على حجم المربع --sq */
+  .board{
+    display:grid;
+    grid-template-columns: repeat(8, var(--sq));
+    grid-template-rows: repeat(8, var(--sq));
+    width: calc(var(--sq) * 8);
+    height: calc(var(--sq) * 8);
+    border:3px solid #0b0b0b;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+    touch-action: manipulation;
+  }
+
+  .cell{
+    width:var(--sq);
+    height:var(--sq);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size: calc(0.9 * (var(--sq)));
+    user-select:none;
+    -webkit-user-select:none;
+    box-sizing:border-box;
+  }
+  .light{ background:#f0d9b5; color:#111; }
+  .dark{  background:#b58863; color:#111; }
+
+  .highlight{ outline:3px solid rgba(0,160,255,0.9); }
+  .move{ box-shadow: inset 0 0 0 3px rgba(0,0,0,0.05), 0 0 0 4px rgba(0,160,255,0.12); }
+  .king-check{ box-shadow: inset 0 0 0 4px rgba(255,0,0,0.45); }
+
+  .controls{ width:100%; display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  .status{ font-size:14px; color:#ddd }
+  button{ padding:8px 12px; border-radius:8px; border:none; background:#1e88e5; color:white; font-weight:600; cursor:pointer; min-width:110px }
+
+  .taken{ font-size:13px; color:#ddd; text-align:center; margin-top:6px }
+
+  /* شاشة الجيم أوفر */
+  #overlay{
+    position:fixed; left:0; top:0; right:0; bottom:0;
+    display:none;
+    align-items:center; justify-content:center;
+    background: rgba(0,0,0,0.7);
+    z-index:9999;
+    flex-direction:column;
+  }
+  .overlay-box{
+    background: linear-gradient(180deg, #222, #141414);
+    padding:22px 24px; border-radius:12px; text-align:center; box-shadow:0 10px 40px rgba(0,0,0,0.7);
+    color:#fff; max-width:90%;
+  }
+  .overlay-box h2{ margin:0 0 8px 0; font-size:26px }
+  .overlay-box small{ display:block; margin-top:8px; color:#bdbdbd; font-size:12px }
+  .overlay-box button{ margin-top:10px; width:100%; min-width:0 }
+
+  @media (max-width:420px){
+    :root{ --sq: calc((100vw - 28px) / 8); } /* تكييف على الشاشات الصغيرة */
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>♟ لعبة شطرنج — أحمد عبد الوهاب</h1>
+
+    <div class="controls" style="width:100%">
+      <div class="status" id="statusText">دور: أبيض</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button id="btnReset">إعادة تعيين</button>
+        <button id="btnFlip">قلب العرض</button>
+      </div>
+    </div>
+
+    <div id="board" class="board" aria-label="شطرنج"></div>
+
+    <div class="taken" id="taken">قطع مأخوذة — أبيض: — | أسود: —</div>
+  </div>
+
+  <!-- Overlay Game Over / Checkmate -->
+  <div id="overlay">
+    <div class="overlay-box" id="overlayBox">
+      <h2 id="ovTitle">Game Over</h2>
+      <div id="ovMsg" style="font-size:16px">النتيجة</div>
+      <small>اللعبة مصنوعة من قبل أحمد عبد الوهاب</small>
+      <button id="ovBtn">ابدأ من جديد</button>
+    </div>
+  </div>
+
+<script>
+/* --- محرك اللعبة --- */
+
+// إعداد اللعبة (مصفوفة 8x8، كل خانة null أو 'wP' / 'bK' ... )
+let board = [];
+const initial = [
+  ['bR','bN','bB','bQ','bK','bB','bN','bR'],
+  ['bP','bP','bP','bP','bP','bP','bP','bP'],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  ['wP','wP','wP','wP','wP','wP','wP','wP'],
+  ['wR','wN','wB','wQ','wK','wB','wN','wR']
+];
+
+const boardEl = document.getElementById('board');
+const statusText = document.getElementById('statusText');
+const takenEl = document.getElementById('taken');
+const overlay = document.getElementById('overlay');
+const ovTitle = document.getElementById('ovTitle');
+const ovMsg = document.getElementById('ovMsg');
+const ovBtn = document.getElementById('ovBtn');
+const btnReset = document.getElementById('btnReset');
+const btnFlip = document.getElementById('btnFlip');
+
+let turn = 'w'; // 'w' or 'b'
+let selected = null;
+let legalMoves = [];
+let taken = { w: [], b: [] };
+let flipped = false;
+
+/* حقوق التحصين (castling) */
+let castling = {
+  w: { K: true, Q: true }, // K -> h-rook side, Q -> a-rook side
+  b: { K: true, Q: true }
+};
+
+function deepCopyBoard(src){
+  return src.map(r => r.slice());
+}
+
+function resetGame(){
+  board = deepCopyBoard(initial);
+  turn = 'w';
+  selected = null;
+  legalMoves = [];
+  taken = { w: [], b: [] };
+  castling = { w:{K:true,Q:true}, b:{K:true,Q:true} };
+  overlay.style.display = 'none';
+  updateStatus('جاهز — دور: أبيض');
+  render();
+}
+
+/* رسم اللوحة */
+function render(){
+  boardEl.innerHTML = '';
+  const displayRows = flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+  const displayCols = flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+
+  for (let r of displayRows){
+    for (let c of displayCols){
+      const cell = document.createElement('div');
+      cell.className = 'cell ' + (((r + c) % 2 === 0) ? 'light' : 'dark');
+      cell.dataset.r = r; cell.dataset.c = c;
+
+      const piece = board[r][c];
+      cell.textContent = piece ? unicode(piece) : '';
+
+      // تمييز المحدد والتحركات
+      if (selected && selected.r == r && selected.c == c) cell.classList.add('highlight');
+      if (legalMoves.some(m => m.r==r && m.c==c)) cell.classList.add('move');
+
+      // تمييز الملك لو في Check
+      const kW = findKing('w'), kB = findKing('b');
+      if (kW && isSquareAttacked(kW.r, kW.c, 'b')) {
+        if (r==kW.r && c==kW.c) cell.classList.add('king-check');
+      }
+      if (kB && isSquareAttacked(kB.r, kB.c, 'w')) {
+        if (r==kB.r && c==kB.c) cell.classList.add('king-check');
+      }
+
+      cell.addEventListener('click', () => onCellClick(r,c));
+      boardEl.appendChild(cell);
+    }
+  }
+
+  takenEl.textContent = `قطع مأخوذة — أبيض: ${taken.w.join(' ') || '—'} | أسود: ${taken.b.join(' ') || '—'}`;
+  statusText.textContent = `دور: ${turn === 'w' ? 'أبيض' : 'أسود'}`;
+}
+
+/* يترجم القطعة إلى رمز يونيكود */
+function unicode(p){
+  const map = { wK:'♔', wQ:'♕', wR:'♖', wB:'♗', wN:'♘', wP:'♙',
+                bK:'♚', bQ:'♛', bR:'♜', bB:'♝', bN:'♞', bP:'♟' };
+  return map[p] || '';
+}
+
+/* حدث النقر */
+function onCellClick(r,c){
+  const piece = board[r][c];
+  // إذا تم النقر على مربع هو هدف قانوني => نفذ النقل
+  const isMove = legalMoves.find(m=>m.r==r && m.c==c);
+  if (isMove && selected){
+    makeMove(selected.r, selected.c, r, c);
+    selected = null; legalMoves = [];
+    render();
+    return;
+  }
+  // إذا نقرت على قطعة من نفس اللون -> اخترها وأحسب الحركات
+  if (piece && piece[0] === turn){
+    selected = { r, c, piece };
+    legalMoves = calculateLegalMoves(r,c);
+  } else {
+    // أي نقرة عادية تلغي التحديد
+    selected = null; legalMoves = [];
+  }
+  render();
+}
+
+/* تنفيذ النقل (يشمل التقاط، ترقية، التحصين) */
+function makeMove(fr,fc,tr,tc){
+  const moving = board[fr][fc];
+  const target = board[tr][tc];
+
+  // عملية التحصين (castling) — إذا مات الملك لمسافتين
+  if (moving && moving[1] === 'K' && Math.abs(tc - fc) === 2){
+    // تحديد اتجاه
+    const dir = (tc - fc) > 0 ? 'K' : 'Q';
+    // نقل الملك
+    board[tr][tc] = moving;
+    board[fr][fc] = null;
+    // نقل الصخرة المناسبة
+    if (dir === 'K'){
+      // rook from h-file to f-file
+      const rookCol = 7;
+      board[tr][5] = board[tr][7];
+      board[tr][7] = null;
+    } else {
+      // rook from a-file to d-file
+      board[tr][3] = board[tr][0];
+      board[tr][0] = null;
+    }
+    // تعطيل حقوق التحصين للون هذا
+    castling[moving[0]] = {K:false, Q:false};
+  } else {
+    // إذا كان الهدف موجود => التقاط
+    if (target){
+      taken[target[0] === 'w' ? 'w' : 'b'].push(unicode(target));
+    }
+    // تنفيذ النقل العادي
+    board[tr][tc] = board[fr][fc];
+    board[fr][fc] = null;
+
+    // تحديث حقوق التحصين: إذا تحرك الملك أو أي رخ من مواضع البداية
+    if (moving[1] === 'K') {
+      castling[moving[0]] = {K:false, Q:false};
+    }
+    if (moving[1] === 'R') {
+      if (moving[0] === 'w') {
+        if (fr === 7 && fc === 0) castling.w.Q = false;
+        if (fr === 7 && fc === 7) castling.w.K = false;
+      } else {
+        if (fr === 0 && fc === 0) castling.b.Q = false;
+        if (fr === 0 && fc === 7) castling.b.K = false;
+      }
+    }
+  }
+
+  // ترقية البيادق ببساطة إلى وزير
+  const p = board[tr][tc];
+  if (p && p[1] === 'P'){
+    if ((p[0] === 'w' && tr === 0) || (p[0] === 'b' && tr === 7)){
+      board[tr][tc] = p[0] + 'Q';
+    }
+  }
+
+  // تبديل الدور
+  turn = (turn === 'w') ? 'b' : 'w';
+
+  // تحقق من حالة الخصم: Check / Checkmate / Stalemate
+  const opponent = turn;
+  const king = findKing(opponent);
+  const inCheck = king ? isSquareAttacked(king.r, king.c, (opponent==='w')? 'b':'w') : false;
+  if (isCheckmate(opponent)){
+    // خصم في Checkmate => الطرف الآخر فاز
+    showGameOver((opponent==='w' ? 'أسود' : 'أبيض') + ' فاز (Checkmate)');
+  } else if (isStalemate(opponent)){
+    showGameOver('تعادل (Stalemate)');
+  } else {
+    if (inCheck){
+      updateStatus('تحذير! الشاه في Check — دور: ' + (turn==='w' ? 'أبيض' : 'أسود'));
+    } else {
+      updateStatus('دور: ' + (turn==='w' ? 'أبيض' : 'أسود'));
+    }
+  }
+}
+
+/* إظهار شاشة الجيم أوفر */
+function showGameOver(msg){
+  ovTitle.textContent = 'Game Over';
+  ovMsg.textContent = msg;
+  overlay.style.display = 'flex';
+}
+
+/* تحديث الحالة النصية */
+function updateStatus(msg){
+  statusText.textContent = msg;
+}
+
+/* إيجاد الملك بلون معين */
+function findKing(color){
+  for (let r=0;r<8;r++) for (let c=0;c<8;c++){
+    const p = board[r][c];
+    if (p && p[0]===color && p[1]==='K') return {r,c};
+  }
+  return null;
+}
+
+/* هل المربع مهدد من قبل لون attackerColor ؟
+   نفحص حركات تهيأ الهجوم (pawn attacks تختلف عن حركاتها العادية)
+*/
+function isSquareAttacked(r,c,attackerColor){
+  for (let rr=0; rr<8; rr++){
+    for (let cc=0; cc<8; cc++){
+      const p = board[rr][cc];
+      if (!p || p[0] !== attackerColor) continue;
+      const type = p[1];
+      const moves = pseudoMoves(rr,cc, /*forAttack=*/ true);
+      if (moves.some(m=>m.r===r && m.c===c)) return true;
+    }
+  }
+  return false;
+}
+
+/* حركات مبدئية (لا تفعل فحص الكشف عن الملك)، forAttack=true يعني حساب مربعات هجوم (خاص بالبيادق) */
+function pseudoMoves(r,c, forAttack=false){
+  const p = board[r][c];
+  if (!p) return [];
+  const color = p[0], type = p[1];
+  let moves = [];
+  const add = (rr,cc) => { if (rr>=0 && rr<8 && cc>=0 && cc<8) {
+    const occ = board[rr][cc];
+    if (!occ || occ[0] !== color) moves.push({r:rr,c:cc});
+  }};
+
+  if (type === 'P'){
+    const dir = (color==='w') ? -1 : 1;
+    if (forAttack){
+      // هجومية فقط: المربعات المأهوبة عندما يهاجم الجندي
+      [[r+dir, c-1],[r+dir, c+1]].forEach(([rr,cc]) => { if (rr>=0 && rr<8 && cc>=0 && cc<8) moves.push({r:rr,c:cc}); });
+    } else {
+      // حركة أمامية
+      if (r+dir>=0 && r+dir<8 && !board[r+dir][c]) add(r+dir,c);
+      const startRow = (color==='w')?6:1;
+      if (r===startRow && !board[r+dir][c] && !board[r+2*dir][c]) add(r+2*dir, c);
+      // اقتناص
+      [[r+dir, c-1],[r+dir, c+1]].forEach(([rr,cc]) => { if (rr>=0 && rr<8 && cc>=0 && cc<8 && board[rr][cc] && board[rr][cc][0]!==color) add(rr,cc); });
+    }
+  }
+
+  if (type === 'N'){
+    const del = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+    del.forEach(d => add(r+d[0], c+d[1]));
+  }
+
+  if (type === 'B' || type === 'R' || type === 'Q'){
+    const dirs = [];
+    if (type==='B' || type==='Q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+    if (type==='R' || type==='Q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+    for (const d of dirs){
+      let rr = r + d[0], cc = c + d[1];
+      while (rr>=0 && rr<8 && cc>=0 && cc<8){
+        const occ = board[rr][cc];
+        if (!occ){ moves.push({r:rr,c:cc}); rr+=d[0]; cc+=d[1]; continue; }
+        if (occ[0] !== color) moves.push({r:rr,c:cc});
+        break;
+      }
+    }
+  }
+
+  if (type === 'K'){
+    for (let dr=-1; dr<=1; dr++) for (let dc=-1; dc<=1; dc++){
+      if (dr===0 && dc===0) continue;
+      add(r+dr, c+dc);
+    }
+    // Castling ليس جزءًا من pseudoMoves هنا لأن له شروط إضافية؛ نضيفه في calculateLegalMoves
+  }
+
+  return moves;
+}
+
+/* حساب الحركات القانونية مع فلترة الحركات التي تضع الملك في Check */
+function calculateLegalMoves(r,c){
+  const p = board[r][c];
+  if (!p) return [];
+  const color = p[0], type = p[1];
+  let moves = [];
+
+  const add = (rr,cc) => {
+    if (rr>=0 && rr<8 && cc>=0 && cc<8){
+      const occ = board[rr][cc];
+      if (!occ || occ[0] !== color) moves.push({r:rr,c:cc});
+    }
+  };
+
+  if (type === 'P'){
+    const dir = (color==='w') ? -1 : 1;
+    if (r+dir>=0 && r+dir<8 && !board[r+dir][c]) add(r+dir,c);
+    const startRow = (color==='w') ? 6 : 1;
+    if (r===startRow && !board[r+dir][c] && !board[r+2*dir][c]) add(r+2*dir, c);
+    [[r+dir, c-1],[r+dir, c+1]].forEach(([rr,cc]) => {
+      if (rr>=0 && rr<8 && cc>=0 && cc<8 && board[rr][cc] && board[rr][cc][0] !== color) add(rr,cc);
+    });
+    // en-passant غير مدعوم في هذه النسخة لتبسيط
+  }
+
+  if (type === 'N'){
+    const del = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+    del.forEach(d => add(r+d[0], c+d[1]));
+  }
+
+  if (type === 'B' || type === 'R' || type === 'Q'){
+    const dirs = [];
+    if (type==='B' || type==='Q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+    if (type==='R' || type==='Q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+    for (const d of dirs){
+      let rr = r + d[0], cc = c + d[1];
+      while (rr>=0 && rr<8 && cc>=0 && cc<8){
+        const occ = board[rr][cc];
+        if (!occ){ moves.push({r:rr,c:cc}); rr+=d[0]; cc+=d[1]; continue; }
+        if (occ[0] !== color) moves.push({r:rr,c:cc});
+        break;
+      }
+    }
+  }
+
+  if (type === 'K'){
+    for (let dr=-1; dr<=1; dr++) for (let dc=-1; dc<=1; dc++){
+      if (dr===0 && dc===0) continue;
+      add(r+dr, c+dc);
+    }
+    // Castling (تحصين)
+    if (castling[color]){
+      // صف الملك
+      const kingRow = (color==='w') ? 7 : 0;
+      if (r===kingRow && c===4){
+        // kingside
+        if (castling[color].K){
+          if (!board[kingRow][5] && !board[kingRow][6]){
+            // تأكد ألا يكون المربع الحالي ولا المربع الذي يمر عليه ولا الوجهة مهددة
+            const notAttacked = !isSquareAttacked(kingRow,4, opposite(color)) &&
+                                !isSquareAttacked(kingRow,5, opposite(color)) &&
+                                !isSquareAttacked(kingRow,6, opposite(color));
+            const rook = board[kingRow][7];
+            if (notAttacked && rook && rook[1]==='R' && rook[0]===color) moves.push({r:kingRow,c:6});
+          }
+        }
+        // queenside
+        if (castling[color].Q){
+          if (!board[kingRow][3] && !board[kingRow][2] && !board[kingRow][1]){
+            const notAttacked = !isSquareAttacked(kingRow,4, opposite(color)) &&
+                                !isSquareAttacked(kingRow,3, opposite(color)) &&
+                                !isSquareAttacked(kingRow,2, opposite(color));
+            const rook = board[kingRow][0];
+            if (notAttacked && rook && rook[1]==='R' && rook[0]===color) moves.push({r:kingRow,c:2});
+          }
+        }
+      }
+    }
+  }
+
+  // الآن فلترة الحركات التي تترك الملك في Check
+  const legal = moves.filter(m => !wouldLeaveKingInCheck(r,c,m.r,m.c));
+  return legal;
+}
+
+/* عكس اللون */
+function opposite(color){ return color==='w' ? 'b' : 'w'; }
+
+/* محاكاة النقل والتحقق إن كان الملك يبقى في Check */
+function wouldLeaveKingInCheck(fr,fc,tr,tc){
+  const backupFrom = board[fr][fc];
+  const backupTo = board[tr][tc];
+
+  // نفذ النقل مؤقتًا
+  board[tr][tc] = board[fr][fc];
+  board[fr][fc] = null;
+
+  // لو كان التحصين (castling) يحدث—لا حاجة لمحاكاة الروك هنا لأن حركة الملك فقط كافية لاختبار الكش
+  const kingPos = findKing(backupFrom[0]); // بعد النقل، الملك قد يكون في مكان آخر
+  // لكن findKing يستخدم board المحدث فعليًا
+  const kp = kingPos ? kingPos : null;
+  const inCheck = kp ? isSquareAttacked(kp.r, kp.c, opposite(backupFrom[0])) : false;
+
+  // استعادة
+  board[fr][fc] = backupFrom;
+  board[tr][tc] = backupTo;
+
+  return inCheck;
+}
+
+/* هل اللاعب لون لديه أي حركة قانونية؟ */
+function hasAnyLegalMove(color){
+  for (let r=0;r<8;r++) for (let c=0;c<8;c++){
+    const p = board[r][c];
+    if (!p || p[0] !== color) continue;
+    const moves = calculateLegalMoves(r,c);
+    if (moves.length > 0) return true;
+  }
+  return false;
+}
+
+/* تحقق Checkmate */
+function isCheckmate(color){
+  const king = findKing(color);
+  if (!king) return true; // إذا اختفى الملك => مات
+  const inCheck = isSquareAttacked(king.r, king.c, opposite(color));
+  if (!inCheck) return false;
+  // إذا في Check ومافيش أي حركة قانونية => مات
+  return !hasAnyLegalMove(color);
+}
+
+/* Stalemate (تعادل) */
+function isStalemate(color){
+  const king = findKing(color);
+  if (!king) return false;
+  const inCheck = isSquareAttacked(king.r, king.c, opposite(color));
+  if (inCheck) return false;
+  return !hasAnyLegalMove(color);
+}
+
+/* إعداد الواجهة والتعامل مع الحجم الديناميكي للمربع */
+function updateSquareSize(){
+  // نريد مربعًا متناسبًا مع العرض لكن ضمن حدود مريحة (min/max)
+  const maxWidth = Math.min(window.innerWidth - 28, 540); // ترك مسافات
+  let s = Math.floor(maxWidth / 8);
+  if (s < 40) s = 40;
+  if (s > 70) s = 70;
+  document.documentElement.style.setProperty('--sq', s + 'px');
+}
+
+/* زر قلب العرض */
+btnFlip.addEventListener('click', () => { flipped = !flipped; render(); });
+
+/* زر إعادة تعيين */
+btnReset.addEventListener('click', resetGame);
+ovBtn.addEventListener('click', () => { overlay.style.display='none'; resetGame(); });
+
+window.addEventListener('resize', () => { updateSquareSize(); render(); });
+
+/* بدء اللعبة */
+updateSquareSize();
+resetGame();
+
+/* -- انتهاء المحرك -- */
+</script>
+</body>
+</html>
